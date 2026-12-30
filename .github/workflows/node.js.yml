@@ -23,10 +23,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
-      # package-lock.json currently records a different dependency set than package.json.
-      # npm install reconciles the lockfile before building; npm ci rejects the mismatch.
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci
 
       - name: Build app
         run: npm run build

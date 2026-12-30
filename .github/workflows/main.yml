@@ -1,5 +1,5 @@
 
-name: Deploy Node.js Website to aaPanel
+name: Deploy Vite site to aaPanel
 
 on:
   push:
@@ -10,6 +10,9 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # Set repository variable LIGHTSAIL_HOST to the instance's current public IP.
+      DEPLOY_HOST: ${{ vars.LIGHTSAIL_HOST || '47.128.14.101' }}
 
     steps:
       # 1. Get complete repository
@@ -30,7 +33,7 @@ jobs:
 
       # 4. Build application
       - name: Build Application
-        run: npm run build --if-present
+        run: npm run build
 
       # 5. Configure SSH
       - name: Setup SSH
@@ -38,47 +41,27 @@ jobs:
         with:
           ssh-private-key: ${{ secrets.SECRETPRA }}
 
-      # 6. Add EC2 host
-      - name: Add EC2 to Known Hosts
+      # 6. Add Lightsail host
+      - name: Add Lightsail host to known hosts
         run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -p 22 -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          if ! ssh-keyscan -T 15 -p 22 -H "$DEPLOY_HOST" > "$HOME/.ssh/known_hosts"; then
+            echo "Could not read SSH host key from $DEPLOY_HOST:22. Check the Lightsail IP and allow inbound TCP port 22." >&2
+            exit 1
+          fi
+          chmod 600 "$HOME/.ssh/known_hosts"
+          test -s "$HOME/.ssh/known_hosts"
 
       # 7. Create deployment directory
       - name: Create Website Directory
         run: |
-          ssh -p 22 ubuntu@${{ secrets.EC2_HOST }} \
+          ssh -p 22 "ubuntu@$DEPLOY_HOST" \
             "sudo mkdir -p /www/wwwroot/chikadomain.run.place && sudo chown -R ubuntu:ubuntu /www/wwwroot/chikadomain.run.place"
 
-      # 8. Upload ALL repository files and folders
-      - name: Upload Complete Website
+      # 8. Upload the built static website
+      - name: Upload Website
         run: |
           rsync -avz --delete \
-            --exclude='.git/' \
             -e "ssh -p 22" \
-            ./ ubuntu@${{ secrets.EC2_HOST }}:/www/wwwroot/chikadomain.run.place/
-
-      # 9. Install production dependencies
-      - name: Install Production Dependencies
-        run: |
-          ssh -p 22 ubuntu@${{ secrets.EC2_HOST }} << 'EOF'
-            set -e
-            cd /www/wwwroot/chikadomain.run.place
-            npm ci --omit=dev
-          EOF
-
-      # 10. Start or restart Node.js application
-      - name: Restart Node.js Application
-        run: |
-          ssh -p 22 ubuntu@${{ secrets.EC2_HOST }} << 'EOF'
-            set -e
-            cd /www/wwwroot/chikadomain.run.place
-
-            if pm2 describe my-node-app > /dev/null 2>&1; then
-              pm2 reload my-node-app --update-env
-            else
-              pm2 start npm --name my-node-app -- start
-            fi
-
-            pm2 save
-          EOF
+            dist/ "ubuntu@$DEPLOY_HOST":/www/wwwroot/chikadomain.run.place/

@@ -10,18 +10,19 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+
     env:
-      # Set repository variable LIGHTSAIL_HOST to the instance's current public IP.
       DEPLOY_HOST: ${{ vars.LIGHTSAIL_HOST || '47.128.14.101' }}
+      DEPLOY_PATH: /www/wwwroot/chikadomain.run.place
 
     steps:
-      # 1. Get complete repository
+      # 1. Checkout repository
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # 2. Configure Node.js
+      # 2. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -31,37 +32,54 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      # 4. Build application
+      # 4. Build Vite application
       - name: Build Application
         run: npm run build
 
-      # 5. Configure SSH
+      # 5. Setup SSH authentication
       - name: Setup SSH
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.SECRETPRA }}
 
-      # 6. Add Lightsail host
+      # 6. Add Lightsail host to known_hosts
       - name: Add Lightsail host to known hosts
         run: |
           set -euo pipefail
           install -d -m 700 "$HOME/.ssh"
-          if ! ssh-keyscan -T 15 -p 22 -H "$DEPLOY_HOST" > "$HOME/.ssh/known_hosts"; then
-            echo "Could not read SSH host key from $DEPLOY_HOST:22. Check the Lightsail IP and allow inbound TCP port 22." >&2
-            exit 1
-          fi
-          chmod 600 "$HOME/.ssh/known_hosts"
-          test -s "$HOME/.ssh/known_hosts"
 
-      # 7. Create deployment directory
+          ssh-keyscan -T 15 -p 22 -H "$DEPLOY_HOST" \
+            >> "$HOME/.ssh/known_hosts"
+
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      # 7. Test SSH connection
+      - name: Test SSH Connection
+        run: |
+          ssh -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -p 22 \
+            "ubuntu@$DEPLOY_HOST" \
+            "echo 'SSH connection successful!'"
+
+      # 8. Create deployment directory
+      # Do NOT recursively change ownership of existing aaPanel files.
       - name: Create Website Directory
         run: |
           ssh -p 22 "ubuntu@$DEPLOY_HOST" \
-            "sudo mkdir -p /www/wwwroot/chikadomain.run.place && sudo chown -R ubuntu:ubuntu /www/wwwroot/chikadomain.run.place"
+            "sudo mkdir -p '$DEPLOY_PATH' && sudo chown ubuntu:ubuntu '$DEPLOY_PATH'"
 
-      # 8. Upload the built static website
+      # 9. Upload built website
+      # Preserve aaPanel's .user.ini configuration file.
       - name: Upload Website
         run: |
           rsync -avz --delete \
+            --exclude='.user.ini' \
             -e "ssh -p 22" \
-            dist/ "ubuntu@$DEPLOY_HOST":/www/wwwroot/chikadomain.run.place/
+            dist/ "ubuntu@$DEPLOY_HOST:$DEPLOY_PATH/"
+
+      # 10. Verify deployment
+      - name: Verify Deployment
+        run: |
+          ssh -p 22 "ubuntu@$DEPLOY_HOST" \
+            "test -f '$DEPLOY_PATH/index.html' && echo 'Deployment successful!'"
